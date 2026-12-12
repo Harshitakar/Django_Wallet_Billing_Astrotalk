@@ -117,6 +117,18 @@ def test_recharge_rejects_missing_amount_or_reference():
     assert response.status_code == 400
 
 
+@pytest.mark.django_db
+def test_recharge_callback_rejects_unknown_status():
+    """Reject callback statuses other than success or failed."""
+    user = User.objects.create_user(username="invalid-callback-status", password="pass")
+    RechargeTransaction.objects.create(user=user, amount=Decimal("10.00"), reference="invalid-status-1")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.post("/api/wallet/recharges/invalid-status-1/callback/", {"status": "unknown"}, format="json")
+    assert response.status_code == 400
+    assert RechargeTransaction.objects.get(reference="invalid-status-1").status == RechargeTransaction.Status.PENDING
+
+
 def test_recharge_creation_requires_authentication():
     """Reject anonymous recharge creation."""
     response = APIClient().post("/api/wallet/recharges/", {"amount": "10.00", "reference": "anonymous-ref"}, format="json")

@@ -1,5 +1,5 @@
 from rest_framework import status
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -41,8 +41,11 @@ class RechargeCallbackView(APIView):
 
     def post(self, request, reference):
         """Process a successful or failed recharge callback idempotently."""
+        callback_status = request.data.get("status", RechargeTransaction.Status.SUCCESS)
+        if callback_status not in {RechargeTransaction.Status.SUCCESS, RechargeTransaction.Status.FAILED}:
+            raise ValidationError("status must be success or failed.")
         try:
-            if request.data.get("status", "success") == RechargeTransaction.Status.FAILED:
+            if callback_status == RechargeTransaction.Status.FAILED:
                 recharge = fail_recharge(reference, request.user)
             else:
                 recharge = complete_recharge(reference, request.user)

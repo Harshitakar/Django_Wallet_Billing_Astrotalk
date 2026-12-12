@@ -23,7 +23,7 @@ class SessionCreateView(APIView):
 
     def post(self, request):
         """Create an unassigned session for the authenticated user."""
-        serializer = SessionSerializer(data=request.data)
+        serializer = SessionSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         session = serializer.save(user=request.user)
         return build_response(True, SessionSerializer(session).data, "Session created.", status.HTTP_201_CREATED)
@@ -43,6 +43,8 @@ class SessionActionView(APIView):
             if not provider_id:
                 raise ValidationError("provider_id is required when assigning a session.")
             provider = get_object_or_404(User, pk=provider_id, role=User.Role.PROVIDER)
+            if provider == session.user:
+                raise ValidationError("A user cannot be assigned as their own provider.")
             session.provider = provider
             session.save(update_fields=["provider"])
         elif action == "accept" and request.user != session.provider:

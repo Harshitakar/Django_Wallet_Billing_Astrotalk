@@ -37,6 +37,20 @@ def test_api_start_rejects_insufficient_five_minute_balance():
 
 
 @pytest.mark.django_db
+def test_api_start_accepts_exact_five_minute_balance():
+    """Allow a session to start when the wallet exactly covers five minutes."""
+    user = User.objects.create_user(username="exact-minimum-user", password="pass")
+    provider = User.objects.create_user(username="exact-minimum-provider", password="pass", role="PROVIDER")
+    Wallet.objects.create(user=user, balance=Decimal("50.00"))
+    session = ConsultationSession.objects.create(user=user, provider=provider, per_minute_cost=Decimal("10.00"), status="accepted_by_provider")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.post(f"/api/sessions/{session.id}/start/")
+    assert response.status_code == 200
+    assert response.data["data"]["status"] == ConsultationSession.Status.IN_PROGRESS
+
+
+@pytest.mark.django_db
 def test_duplicate_recharge_callback_credits_once():
     """Credit a successful recharge only once for repeated callbacks."""
     user = User.objects.create_user(username="user", password="pass")
@@ -264,6 +278,55 @@ def test_provider_cannot_start_a_session():
     client.force_authenticate(user=provider)
     response = client.post(f"/api/sessions/{session.id}/start/")
     assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_session_creation_rejects_a_user_as_provider():
+    """Reject session creation with an account that is not a provider."""
+    user = User.objects.create_user(username="session-user-role-check", password="pass")
+    non_provider = User.objects.create_user(username="session-non-provider", password="pass")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.post("/api/sessions/", {"provider": str(non_provider.id), "per_minute_cost": "10.00"}, format="json")
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_provider_cannot_bill_another_users_session():
+    """Reject billing by an unrelated provider."""
+    user = User.objects.create_user(username="billing-owner", password="pass")
+    provider = User.objects.create_user(username="billing-provider", password="pass", role="PROVIDER")
+    other_provider = User.objects.create_user(username="other-billing-provider", password="pass", role="PROVIDER")
+    Wallet.objects.create(user=user, balance=Decimal("100.00"))
+    session = ConsultationSession.objects.create(user=user, provider=provider, per_minute_cost=Decimal("10.00"), status="in_progress", started_at=timezone.now())
+    client = APIClient()
+    client.force_authenticate(user=other_provider)
+    response = client.post(f"/api/sessions/{session.id}/bill/")
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_provider_cannot_end_another_providers_session():
+    """Reject ending a session by an unrelated provider."""
+    user = User.objects.create_user(username="end-owner", password="pass")
+    provider = User.objects.create_user(username="end-provider", password="pass", role="PROVIDER")
+    other_provider = User.objects.create_user(username="other-end-provider", password="pass", role="PROVIDER")
+    session = ConsultationSession.objects.create(user=user, provider=provider, per_minute_cost=Decimal("10.00"), status="in_progress", started_at=timezone.now())
+    client = APIClient()
+    client.force_authenticate(user=other_provider)
+    response = client.post(f"/api/sessions/{session.id}/end/")
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_provider_cannot_assign_themselves_to_their_own_session():
+    """Reject self-assignment when the session owner also has a provider role."""
+    user = User.objects.create_user(username="self-assignment-provider", password="pass", role="PROVIDER")
+    session = ConsultationSession.objects.create(user=user, per_minute_cost=Decimal("10.00"))
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.post(f"/api/sessions/{session.id}/assign/", {"provider_id": str(user.id)}, format="json")
+    assert response.status_code == 400
 
 
 @pytest.mark.django_db
